@@ -115,8 +115,6 @@ type AutocompleteTriggerEditor = {
 	tryTriggerAutocomplete?: (explicitTab?: boolean) => void;
 };
 
-type MaybeModeContext = ExtensionContext & { mode?: string };
-
 type TextFormatter = (text: string) => string;
 
 type AnsiStyle = {
@@ -140,11 +138,6 @@ const SKILL_SCOPE_TAGS: Record<Skill["sourceInfo"]["scope"], string> = {
 	user: "u",
 };
 const STYLE_SENTINEL = "__PI_INLINE_COMMAND_STYLE_SENTINEL__";
-
-function isTuiContext(ctx: ExtensionContext): boolean {
-	const mode = (ctx as MaybeModeContext).mode;
-	return mode === undefined ? ctx.hasUI : mode === "tui";
-}
 
 function renderSkillInvocation(skill: Skill): string {
 	const content = stripFrontmatter(readFileSync(skill.filePath, "utf8")).trim();
@@ -706,7 +699,7 @@ export default function inlineCommands(pi: ExtensionAPI): void {
 	}
 
 	function installSlashAutocompleteEditor(ctx: ExtensionContext): void {
-		if (!isTuiContext(ctx)) return;
+		if (ctx.mode !== "tui") return;
 
 		const previousEditorFactory = ctx.ui.getEditorComponent();
 		if (slashAutocompleteEditorFactory && previousEditorFactory === slashAutocompleteEditorFactory) return;
@@ -727,7 +720,7 @@ export default function inlineCommands(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (_event, ctx) => {
 		const refresh = refreshSkillCatalog(ctx.cwd);
-		if (isTuiContext(ctx)) {
+		if (ctx.mode === "tui") {
 			ctx.ui.addAutocompleteProvider((current) => {
 				// Pi rebuilds this chain after all session_start handlers, including later editor replacements.
 				installSlashAutocompleteEditor(ctx);
