@@ -20,6 +20,8 @@
  *
  * When a bare slash token is at the very start of the first line, the extension preserves Pi’s native slash-command suggestions and adds non-prefixed skill aliases.
  *
+ * When a path is typed, the extension adds to Pi's own matches the names that contain the typed text anywhere.
+ *
  * When a slash token starts at editor position 0,0, native commands remain available even if no skill matches.
  *
  * When an inline slash token matches no skill, autocomplete closes rather than suggesting native commands that cannot execute inline.
@@ -399,20 +401,63 @@ function preloadNativeCommandNames(
 		});
 }
 
+/**
+ * Pi matches only the start of a name in a path. This adds, after Pi's matches, the names that contain the
+ * typed text further in. The names come from Pi's own listing of the folder.
+ */
+async function addLaterPathMatches(
+	textBeforeCursor: string,
+	suggestions: AutocompleteSuggestions | null,
+	askPi: (column: number) => Promise<AutocompleteSuggestions | null>,
+): Promise<AutocompleteSuggestions | null> {
+	const folderEnd = textBeforeCursor.lastIndexOf("/") + 1;
+	const typed = textBeforeCursor.slice(folderEnd);
+	// The period in "It goes in docs/." must not find README.md: with a menu open, Enter would not send the message.
+	const isName = /[\p{L}\p{N}][^.,:;!?)]*$/u.test(typed);
+	const isFileSearch = /(?:^|[\s"'=([{<`])@(?:"[^"]*|[^\s"'=]*)$/.test(textBeforeCursor);
+	if (folderEnd === 0 || !isName || isFileSearch) return suggestions;
+
+	const listing = await askPi(folderEnd);
+	if (!listing?.prefix.endsWith("/")) return suggestions;
+	// Past these characters Pi no longer reads the text as part of this path.
+	const pathEnd = listing.prefix.startsWith('"') ? /"/ : /[\s"'=]/;
+	if (pathEnd.test(typed)) return suggestions;
+
+	const query = typed.toLowerCase();
+	const laterMatches = listing.items.filter((item) => item.label.toLowerCase().indexOf(query) > 0);
+	if (laterMatches.length === 0) return suggestions;
+	return { prefix: listing.prefix + typed, items: [...(suggestions?.items ?? []), ...laterMatches] };
+}
+
 function createSkillAutocompleteProvider(
 	current: AutocompleteProvider,
 	getCatalog: () => Promise<SkillCatalog>,
 	getLoadedCatalog: () => SkillCatalog,
 	nativeCommandNames: Set<string>,
 	requestAutocomplete: () => void,
+	isMenuOpen: () => boolean,
 ): AutocompleteProvider {
+	let hasOnlyLaterMatches = false;
 	return {
 		async getSuggestions(lines, cursorLine, cursorCol, options): Promise<AutocompleteSuggestions | null> {
 			const currentLine = lines[cursorLine] ?? "";
 			const textBeforeCursor = currentLine.slice(0, cursorCol);
 			const token = extractSkillAutocompleteToken(textBeforeCursor);
+			const menuHadOnlyLaterMatches = hasOnlyLaterMatches && isMenuOpen();
+			hasOnlyLaterMatches = false;
 			if (token === undefined) {
-				return current.getSuggestions(lines, cursorLine, cursorCol, options);
+				const askPi = (column: number) => current.getSuggestions(lines, cursorLine, column, options);
+				const suggestions = await askPi(cursorCol);
+				// After a space, Pi fills a menu that is still open with the project's files. Pi alone had closed this one.
+				if (menuHadOnlyLaterMatches && suggestions?.prefix === "") return null;
+				// The menus of a command's arguments, such as /model's, can look like folders.
+				const isCommandLine = textBeforeCursor.trimStart().startsWith("/");
+				// When Tab opens the menu, Pi accepts a single match at once; more matches would change that.
+				const isAcceptedAtOnce = options.force && !isMenuOpen() && suggestions?.items.length === 1;
+				if (isCommandLine || isAcceptedAtOnce) return suggestions;
+				const allMatches = await addLaterPathMatches(textBeforeCursor, suggestions, askPi);
+				hasOnlyLaterMatches = suggestions === null && allMatches !== null;
+				return allMatches;
 			}
 
 			const catalog = await getCatalog();
@@ -735,6 +780,7 @@ export default function inlineCommands(pi: ExtensionAPI): void {
 							if (slashAutocompleteEditor) triggerAutocomplete(slashAutocompleteEditor);
 						});
 					},
+					() => slashAutocompleteEditor !== undefined && isShowingAutocomplete(slashAutocompleteEditor),
 				);
 			});
 			installSlashAutocompleteEditor(ctx);

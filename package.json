@@ -1,6 +1,6 @@
 {
   "name": "@giladbarnea/inline-commands",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Expand skill references anywhere in Pi editor input.",
   "type": "module",
@@ -22,7 +22,9 @@
     "check": "npm run typecheck && npm test",
     "setup": "git config core.hooksPath .githooks",
     "preversion": "npm run check",
-    "release": "npm version -m \"Release %s\""
+    "release": "npm version -m \"Release %s\"",
+    "version": "perl -pi -e 's/^## Unreleased$/## $ENV{npm_new_version}/' CHANGELOG.md && npm run prepublishOnly && git add CHANGELOG.md",
+    "prepublishOnly": "! grep -n '^##[^#]' CHANGELOG.md | grep -vE ':## [0-9]+[.][0-9]+[.][0-9]+$'"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

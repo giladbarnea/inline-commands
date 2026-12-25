@@ -6,6 +6,8 @@ last_updated: 2026-10-20T11-25
 
 Use /name or /skill:name anywhere in interactive editor input to include a skill. Autocomplete includes enabled and disabled skills. Native commands and unknown names remain unchanged.
 
+While you type a path, the menu also offers names that contain your text anywhere, not only at the start: `~/dev/pl` offers `pi-plannotator` and `simple-editor` after `plannotator`.
+
 Use periods to browse a skill's directories and Markdown files, such as /ai-to-leader.references.help.md. Selecting a file includes that file instead of the whole skill. Exact skill and native command tokens receive separate colors.
 
 The extension decorates the current editor, including taller-editor, instead of replacing its behavior. Regression tests create isolated skill fixtures and need no personal Pi configuration.
