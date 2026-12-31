@@ -683,16 +683,19 @@ function colorSlashTokens(
 	return activeStyle ? result + activeStyle.close : result;
 }
 
-function decorateSlashAutocompleteEditor<T extends EditorComponent>(
-	editor: T,
+function decorateSlashAutocompleteEditor(
+	editor: EditorComponent,
 	getSkillCatalog: () => SkillCatalog,
 	nativeCommandNames: ReadonlySet<string>,
 	skillSlashTokenColor: TextFormatter,
 	nonSkillSlashTokenColor: TextFormatter,
-): T {
-	const render = editor.render.bind(editor);
-	editor.render = (width) =>
-		render(width).map((line) =>
+): () => void {
+	let active = true;
+	const render = editor.render;
+	const renderWithColors: EditorComponent["render"] = (width) => {
+		const lines = render.call(editor, width);
+		if (!active) return lines;
+		return lines.map((line) =>
 			colorSlashTokens(
 				line,
 				skillSlashTokenColor,
@@ -701,23 +704,33 @@ function decorateSlashAutocompleteEditor<T extends EditorComponent>(
 				nativeCommandNames,
 			),
 		);
+	};
 
-	const handleInput = editor.handleInput.bind(editor);
-	editor.handleInput = (data) => {
+	const handleInput = editor.handleInput;
+	const handleInputWithAutocomplete: EditorComponent["handleInput"] = (data) => {
+		if (!active) return handleInput.call(editor, data);
 		const printableCharacter = getPrintableCharacter(data);
 		const wasShowingAutocomplete = isShowingAutocomplete(editor);
-		handleInput(data);
+		handleInput.call(editor, data);
 		const shouldTrigger =
 			printableCharacter === "/" ||
 			(printableCharacter === "." && isSkillPeriodContext(editor, getSkillCatalog()));
 		if (shouldTrigger && !wasShowingAutocomplete) triggerAutocomplete(editor);
 	};
 
-	return editor;
+	editor.render = renderWithColors;
+	editor.handleInput = handleInputWithAutocomplete;
+	return () => {
+		// Leave any later extension's wrapper in place; ours becomes a pass-through.
+		active = false;
+		if (editor.render === renderWithColors) editor.render = render;
+		if (editor.handleInput === handleInputWithAutocomplete) editor.handleInput = handleInput;
+	};
 }
 
 export default function inlineCommands(pi: ExtensionAPI): void {
 	const nativeCommandNames = new Set<string>();
+	const removeEditorDecorations: Array<() => void> = [];
 	let skillCatalog: SkillCatalog = new Map();
 	let skillCatalogPromise: Promise<void> | undefined;
 	let slashAutocompleteEditor: EditorComponent | undefined;
@@ -751,14 +764,16 @@ export default function inlineCommands(pi: ExtensionAPI): void {
 
 		slashAutocompleteEditorFactory = (tui, theme, keybindings) => {
 			const editor = previousEditorFactory?.(tui, theme, keybindings) ?? new CustomEditor(tui, theme, keybindings);
-			slashAutocompleteEditor = decorateSlashAutocompleteEditor(
+			const removeDecoration = decorateSlashAutocompleteEditor(
 				editor,
 				() => skillCatalog,
 				nativeCommandNames,
 				(text) => ctx.ui.theme.fg("accent", text),
 				(text) => ctx.ui.theme.fg("mdCode", text),
 			);
-			return slashAutocompleteEditor;
+			removeEditorDecorations.push(removeDecoration);
+			slashAutocompleteEditor = editor;
+			return editor;
 		};
 		ctx.ui.setEditorComponent(slashAutocompleteEditorFactory);
 	}
@@ -786,6 +801,10 @@ export default function inlineCommands(pi: ExtensionAPI): void {
 			installSlashAutocompleteEditor(ctx);
 		}
 		return refresh;
+	});
+
+	pi.on("session_shutdown", () => {
+		for (const remove of removeEditorDecorations.splice(0).reverse()) remove();
 	});
 
 	pi.on("input", async (event, ctx) => {

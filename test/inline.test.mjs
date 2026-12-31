@@ -547,6 +547,33 @@ async function main() {
 	assert(rendered[5] === "<mdCode>/settings</mdCode>", `Exact native command had the wrong color: ${rendered[5]}`);
 	assert(rendered[6] === "/set", `Partial native command was colored: ${rendered[6]}`);
 
+	const originalRender = editor.render.bind(editor);
+	editor.render = (width) => [...originalRender(width), "Companion editor"];
+	await extension.handlers.get("session_shutdown")?.[0]({ type: "session_shutdown", reason: "new" }, ctx);
+	const nextSessionContext = { ...ctx };
+	Object.defineProperty(ctx, "ui", {
+		get() { throw new Error("The editor accessed its previous session's context"); },
+	});
+	rmSync(disabledSkill.filePath);
+
+	const nextSession = await loadExtensions([extensionPath], cwd, undefined, createExtensionRuntime());
+	assert(nextSession.errors.length === 0, `Extension reload failed: ${JSON.stringify(nextSession.errors)}`);
+	editorFactory = lateEditorFactory;
+	await nextSession.extensions[0].handlers.get("session_start")[0](
+		{ type: "session_start", reason: "new" },
+		nextSessionContext,
+	);
+	autocompleteFactory(createCurrentAutocompleteProvider(skillName));
+	await new Promise((resolvePromise) => setImmediate(resolvePromise));
+	const reusedEditor = editorFactory({}, {}, {});
+	const newRender = reusedEditor.render(80);
+	assert(newRender[0] === `please /${skillName} now`, `Removed skill still colored: ${newRender[0]}`);
+	assert(newRender[5] === "<mdCode>/settings</mdCode>", `Native color lost in new session: ${newRender[5]}`);
+	assert(newRender.at(-1) === "Companion editor", "The later editor wrapper disappeared during the switch");
+	const triggerCountBeforeNewSlash = autocompleteTriggerCount;
+	reusedEditor.handleInput("/");
+	assert(autocompleteTriggerCount - triggerCountBeforeNewSlash === 1, "Slash must open autocomplete once in the new session");
+
 	console.log(`inline-commands regression ok, tested disabled skill: ${skillName}`);
 }
 
